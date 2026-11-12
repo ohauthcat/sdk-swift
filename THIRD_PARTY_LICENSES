@@ -1,0 +1,3 @@
+The OhAuthCat iOS and macOS SDK has no third-party dependencies. It uses only
+Apple system frameworks (Foundation, AuthenticationServices, Security,
+CryptoKit). Build tools (Swift Package Manager, CocoaPods) are not shipped.
