@@ -18,9 +18,15 @@ public struct Configuration: Equatable, Sendable {
     public let redirectURI: URL
     public let mode: IssuerMode
     public let scopes: [String]
+    /// Retries after the first attempt for calls safe to repeat (revocation,
+    /// and code exchange or refresh only when no connection was made). 0 turns retries off.
+    public let maxRetries: Int
 
     public init(loginOrigin: URL, clientID: String, redirectURI: URL, mode: IssuerMode = .userManagement,
-                scopes: [String] = ["openid", "profile", "email"]) throws {
+                scopes: [String] = ["openid", "profile", "email"], maxRetries: Int = 3) throws {
+        guard (0...10).contains(maxRetries) else {
+            throw OhAuthCatError.invalidConfiguration("maxRetries must be from 0 to 10")
+        }
         guard loginOrigin.scheme == "https" || Configuration.isLoopback(loginOrigin), loginOrigin.host != nil else {
             throw OhAuthCatError.invalidConfiguration("loginOrigin must be an https URL")
         }
@@ -40,6 +46,7 @@ public struct Configuration: Equatable, Sendable {
         self.redirectURI = redirectURI
         self.mode = mode
         self.scopes = scopes
+        self.maxRetries = maxRetries
     }
 
     static func isLoopback(_ url: URL) -> Bool {

@@ -19,7 +19,9 @@ public actor OhAuthCatClient {
         self.store = store
         self.browser = browser
         self.now = now
-        self.tokens = TokenClient(configuration: configuration, transport: transport, now: now)
+        var tokens = TokenClient(configuration: configuration, transport: transport, now: now)
+        tokens.retrier.policy.maxAttempts = configuration.maxRetries + 1
+        self.tokens = tokens
     }
 
     /// Opens the hosted login, validates the callback and stores the tokens.

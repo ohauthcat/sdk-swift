@@ -6,13 +6,13 @@ End-user sign-in through the OhAuthCat hosted login, as a Swift package (iOS 15+
 
 ```swift
 // Swift Package Manager
-.package(url: "https://github.com/oh-auth-cat/sdk-swift.git", exact: "0.0.2")
+.package(url: "https://github.com/ohauthcat/sdk-swift.git", exact: "0.0.3")
 
 // CocoaPods
-pod "OhAuthCat", "0.0.2"
+pod "OhAuthCat", "0.0.3"
 ```
 
-The package is served from the public release repository `github.com/oh-auth-cat/sdk-swift` (Swift Package Manager resolves its `0.0.2` tag) and the CocoaPods trunk pod `OhAuthCat`. In Xcode: File > Add Package Dependencies, enter `https://github.com/oh-auth-cat/sdk-swift.git`, and choose "Exact Version" 0.0.2.
+The package is served from the public release repository `github.com/ohauthcat/sdk-swift` (Swift Package Manager resolves its `0.0.3` tag) and the CocoaPods trunk pod `OhAuthCat`. In Xcode: File > Add Package Dependencies, enter `https://github.com/ohauthcat/sdk-swift.git`, and choose "Exact Version" 0.0.3.
 
 Documentation: https://docs.ohauthcat.com. Licensed under the OhAuthCat SDK Licence (see `LICENSE`); third-party notices are in `THIRD_PARTY_LICENSES`.
 

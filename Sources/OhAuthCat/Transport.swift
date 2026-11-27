@@ -3,10 +3,30 @@ import Foundation
 /// The HTTP seam; `URLSessionTransport` in apps, a fake in tests.
 public protocol HTTPTransport: Sendable {
     func postForm(_ url: URL, form: [String: String]) async throws -> (status: Int, body: Data)
+    /// Like `postForm`, with the Retry-After header. Optional: the default
+    /// calls `postForm`, and its failures are never treated as pre-connection.
+    func sendForm(_ url: URL, form: [String: String]) async throws -> HTTPFormResponse
 }
 
+public extension HTTPTransport {
+    func sendForm(_ url: URL, form: [String: String]) async throws -> HTTPFormResponse {
+        do {
+            let (status, body) = try await postForm(url, form: form)
+            return HTTPFormResponse(status: status, body: body)
+        } catch let e as OhAuthCatError {
+            if case .network(let m) = e { throw TransportFailure(preConnection: false, message: m) }
+            throw e
+        }
+    }
+}
+
+/// URL errors raised before any byte of the request left the device.
+let preConnectionURLErrors: Set<URLError.Code> = [
+    .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .notConnectedToInternet,
+]
+
 /// The SDK version, kept in step with the other SDKs.
-public let ohAuthCatSDKVersion = "0.0.2"
+public let ohAuthCatSDKVersion = "0.0.3"
 
 /// Headers sent on every token-endpoint request, so the edge can tell SDK traffic apart.
 let formRequestHeaders: [String: String] = [
@@ -20,6 +40,15 @@ public struct URLSessionTransport: HTTPTransport {
     public init(session: URLSession = .shared) { self.session = session }
 
     public func postForm(_ url: URL, form: [String: String]) async throws -> (status: Int, body: Data) {
+        do {
+            let r = try await sendForm(url, form: form)
+            return (r.status, r.body)
+        } catch let f as TransportFailure {
+            throw OhAuthCatError.network(f.message)
+        }
+    }
+
+    public func sendForm(_ url: URL, form: [String: String]) async throws -> HTTPFormResponse {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         for (name, value) in formRequestHeaders {
@@ -29,9 +58,13 @@ public struct URLSessionTransport: HTTPTransport {
         req.timeoutInterval = 30
         do {
             let (data, resp) = try await session.data(for: req)
-            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+            let http = resp as? HTTPURLResponse
+            return HTTPFormResponse(status: http?.statusCode ?? 0, body: data,
+                                    retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+        } catch let e as URLError {
+            throw TransportFailure(preConnection: preConnectionURLErrors.contains(e.code), message: e.localizedDescription)
         } catch {
-            throw OhAuthCatError.network(error.localizedDescription)
+            throw TransportFailure(preConnection: false, message: error.localizedDescription)
         }
     }
 }
@@ -50,6 +83,16 @@ struct TokenClient: Sendable {
     let configuration: Configuration
     let transport: HTTPTransport
     let now: @Sendable () -> Date
+    var retrier = Retrier()
+
+    /// Sends through the SDK's one retry layer; see `CallKind` and `oneTimeGrants`.
+    private func send(_ url: URL, form: [String: String], _ kind: CallKind) async throws -> (Int, Data) {
+        let r = try await retrier.send(kind, now: now, errorCode: { r in
+            if case .server(let code, _) = Self.error(status: r.status, body: r.body) { return code.rawValue }
+            return nil
+        }) { try await transport.sendForm(url, form: form) }
+        return (r.status, r.body)
+    }
 
     func exchange(code: String, verifier: String) async throws -> TokenSet {
         try await tokenRequest([
@@ -69,14 +112,16 @@ struct TokenClient: Sendable {
 
     func revoke(_ token: String, hint: String) async throws {
         guard let url = configuration.revocationEndpoint else { return }
-        let (status, body) = try await transport.postForm(url, form: [
+        // Revocation is idempotent (RFC 7009), so transient failures retry.
+        let (status, body) = try await send(url, form: [
             "token": token, "token_type_hint": hint, "client_id": configuration.clientID,
-        ])
+        ], .idempotent)
         guard (200..<300).contains(status) else { throw Self.error(status: status, body: body) }
     }
 
     private func tokenRequest(_ form: [String: String], previousRefresh: String?) async throws -> TokenSet {
-        let (status, body) = try await transport.postForm(configuration.tokenEndpoint, form: form)
+        let kind: CallKind = oneTimeGrants.contains(form["grant_type"] ?? "") ? .oneTime : .idempotent
+        let (status, body) = try await send(configuration.tokenEndpoint, form: form, kind)
         guard (200..<300).contains(status) else { throw Self.error(status: status, body: body) }
         guard let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
               let access = obj["access_token"] as? String, !access.isEmpty,
