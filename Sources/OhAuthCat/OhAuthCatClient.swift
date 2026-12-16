@@ -101,6 +101,28 @@ public actor OhAuthCatClient {
         }
     }
 
+    /// The signed-in user's claims from the OIDC UserInfo endpoint, with a
+    /// fresh access token (refreshed first when it is about to expire).
+    /// Throws `userInfoSubjectMismatch` when the response's `sub` is not the
+    /// ID token's (OIDC Core §5.3.2). An `invalid_token` answer means the
+    /// session has ended: the local session is cleared, as for a failed refresh.
+    public func userInfo() async throws -> UserInfo {
+        let token = try await accessToken()
+        guard let id = try store.load()?.idToken, let sub = (try? JWTClaims(jwt: id))?.string("sub") else {
+            throw OhAuthCatError.invalidIDToken("missing")
+        }
+        do {
+            let info = try await tokens.userInfo(accessToken: token)
+            guard info.sub == sub else { throw OhAuthCatError.userInfoSubjectMismatch }
+            return info
+        } catch let OhAuthCatError.server(code, status) where code.requiresSignIn {
+            refreshTask?.cancel()
+            refreshTask = nil
+            try? store.clear()
+            throw OhAuthCatError.server(code: code, status: status)
+        }
+    }
+
     /// Always clears the local session. With `endSession` (the default) and
     /// an ID token, it ends the hosted login session through OIDC
     /// RP-initiated logout in the browser, which also ends its refresh

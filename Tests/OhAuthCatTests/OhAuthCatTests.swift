@@ -2,8 +2,8 @@ import Foundation
 import XCTest
 @testable import OhAuthCat
 
-func jwt(_ claims: [String: Any]) -> String {
-    let h = Data(#"{"alg":"ES256","typ":"JWT"}"#.utf8).base64URLEncoded()
+func jwt(_ claims: [String: Any], alg: String = "ES256") -> String {
+    let h = Data(#"{"alg":"\#(alg)","typ":"JWT"}"#.utf8).base64URLEncoded()
     let p = (try? JSONSerialization.data(withJSONObject: claims)) ?? Data()
     return "\(h).\(p.base64URLEncoded()).c2ln"
 }
@@ -64,6 +64,19 @@ final class ConfigurationTests: XCTestCase {
         XCTAssertEqual(oa.issuer, "https://login.example.com/oauth/env_1")
         XCTAssertEqual(oa.revocationEndpoint?.absoluteString, "https://login.example.com/oauth/env_1/revoke")
         XCTAssertEqual(oa.endSessionEndpoint?.absoluteString, "https://login.example.com/oauth/env_1/logout")
+        XCTAssertEqual(um.userInfoEndpoint?.absoluteString, "https://login.example.com/user_management/userinfo")
+        XCTAssertEqual(oa.userInfoEndpoint?.absoluteString, "https://login.example.com/oauth/env_1/userinfo")
+    }
+
+    func testScopeOverrideKeepsOpenID() throws {
+        let c = try Configuration(loginOrigin: URL(string: "https://login.example.com")!, clientID: "pk_test_1",
+                                  redirectURI: URL(string: "com.example.app:/oauth/callback")!,
+                                  scopes: ["email", " ", "offline_access", "email"])
+        XCTAssertEqual(c.requestedScope, "openid email offline_access")
+        XCTAssertEqual(query(AuthorizationRequest(configuration: c).url, "scope"), "openid email offline_access")
+        let o = try Configuration(loginOrigin: URL(string: "https://login.example.com")!, clientID: "pk_test_1",
+                                  redirectURI: URL(string: "com.example.app:/oauth/callback")!, scopes: ["profile", "openid"])
+        XCTAssertEqual(o.requestedScope, "openid profile")
     }
 
     func testRejectsInvalidValues() {
@@ -103,7 +116,7 @@ final class AuthorizationTests: XCTestCase {
         XCTAssertEqual(query(r.url, "nonce"), "n1")
         XCTAssertEqual(query(r.url, "organization_id"), "org_1")
         XCTAssertEqual(query(r.url, "redirect_uri"), "com.example.app:/oauth/callback")
-        XCTAssertNil(query(r.url, "scope"))
+        XCTAssertEqual(query(r.url, "scope"), "openid profile email")
         let o = AuthorizationRequest(configuration: try config(.oauth(environmentID: "env_1")))
         XCTAssertEqual(query(o.url, "scope"), "openid profile email")
     }
@@ -274,6 +287,27 @@ final class ClientTests: XCTestCase {
         XCTAssertNil(try store.load())
     }
 
+    func testUnauthorizedClientOnRefreshClearsSession() async throws {
+        let store = InMemoryTokenStore(TokenSet(accessToken: "old", refreshToken: "rt0", idToken: nil, expiresAt: 0))
+        let t = FakeTransport { _, _ in
+            (400, Data(#"{"error":"unauthorized_client","error_description":"client is not registered for the refresh_token grant"}"#.utf8))
+        }
+        let client = OhAuthCatClient(configuration: try config(), browser: FakeBrowser { $0 }, store: store, transport: t, now: { fixedNow })
+        do { _ = try await client.accessToken(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .server(code: .unauthorizedClient, status: 400))
+        }
+        XCTAssertNil(try store.load())
+    }
+
+    func testRS256IDTokenDecodes() throws {
+        let token = jwt(["iss": "https://login.example.com", "aud": "pk_test_1", "sub": "user_1",
+                         "exp": 1_800_000_600, "nonce": "n1"], alg: "RS256")
+        let claims = try JWTClaims(jwt: token)
+        XCTAssertNoThrow(try claims.validateIDToken(issuer: "https://login.example.com", clientID: "pk_test_1",
+                                                    nonce: "n1", now: Date(timeIntervalSince1970: 1_800_000_000)))
+        XCTAssertEqual(claims.user?.id, "user_1")
+    }
+
     func testTransientRefreshErrorKeepsSession() async throws {
         let store = InMemoryTokenStore(TokenSet(accessToken: "old", refreshToken: "rt0", idToken: nil, expiresAt: 0))
         let t = FakeTransport { _, _ in (503, Data()) }
@@ -387,6 +421,93 @@ final class ClientTests: XCTestCase {
     }
 }
 
+final class UserInfoTests: XCTestCase {
+    let idToken = jwt(["iss": "https://login.example.com", "aud": "pk_test_1", "sub": "user_1", "exp": 1_800_000_600])
+
+    func client(_ t: FakeTransport, _ store: TokenStore) throws -> OhAuthCatClient {
+        let c = try Configuration(loginOrigin: URL(string: "https://login.example.com")!, clientID: "pk_test_1",
+                                  redirectURI: URL(string: "com.example.app:/oauth/callback")!, maxRetries: 0)
+        return OhAuthCatClient(configuration: c, browser: FakeBrowser { $0 }, store: store, transport: t, now: { fixedNow })
+    }
+
+    func signedIn(expiresAt: TimeInterval = 1_800_000_500) -> InMemoryTokenStore {
+        InMemoryTokenStore(TokenSet(accessToken: "at1", refreshToken: "rt1", idToken: idToken, expiresAt: expiresAt))
+    }
+
+    func testHappyPath() async throws {
+        let t = FakeTransport { _, _ in
+            (200, Data(#"{"sub":"user_1","email":"a@example.com","email_verified":true,"name":"A B","given_name":"A","family_name":"B"}"#.utf8))
+        }
+        let info = try await client(t, signedIn()).userInfo()
+        XCTAssertEqual(info, UserInfo(sub: "user_1", email: "a@example.com", emailVerified: true, name: "A B",
+                                      givenName: "A", familyName: "B"))
+        XCTAssertEqual(t.calls[0].0.absoluteString, "https://login.example.com/user_management/userinfo")
+        XCTAssertEqual(t.calls[0].1["access_token"], "at1")
+    }
+
+    func testRefreshesExpiredTokenFirst() async throws {
+        let t = FakeTransport { url, form in
+            if url.path.hasSuffix("/token") { return (200, tokenBody(access: "at2", refresh: "rt2")) }
+            XCTAssertEqual(form["access_token"], "at2")
+            return (200, Data(#"{"sub":"user_1"}"#.utf8))
+        }
+        let info = try await client(t, signedIn(expiresAt: 0)).userInfo()
+        XCTAssertEqual(info.sub, "user_1")
+        XCTAssertNil(info.email)
+        XCTAssertEqual(t.count, 2)
+    }
+
+    func testSubjectMismatchFails() async throws {
+        let store = signedIn()
+        let t = FakeTransport { _, _ in (200, Data(#"{"sub":"user_2"}"#.utf8)) }
+        do { _ = try await client(t, store).userInfo(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .userInfoSubjectMismatch)
+        }
+        XCTAssertNotNil(try store.load())
+    }
+
+    func testMissingSubIsInvalidResponse() async throws {
+        let t = FakeTransport { _, _ in (200, Data(#"{"email":"a@example.com"}"#.utf8)) }
+        do { _ = try await client(t, signedIn()).userInfo(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .invalidResponse)
+        }
+    }
+
+    func testInvalidTokenEndsSession() async throws {
+        let store = signedIn()
+        let t = FakeTransport { _, _ in (401, Data(#"{"error":"invalid_token"}"#.utf8)) }
+        do { _ = try await client(t, store).userInfo(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .server(code: .invalidToken, status: 401))
+        }
+        XCTAssertNil(try store.load())
+    }
+
+    func testNetworkErrorKeepsSession() async throws {
+        final class Failing: HTTPTransport, @unchecked Sendable {
+            func postForm(_ url: URL, form: [String: String]) async throws -> (status: Int, body: Data) {
+                throw OhAuthCatError.network("offline")
+            }
+        }
+        let store = signedIn()
+        let cfg = try Configuration(loginOrigin: URL(string: "https://login.example.com")!, clientID: "pk_test_1",
+                                    redirectURI: URL(string: "com.example.app:/oauth/callback")!, maxRetries: 0)
+        let failing = OhAuthCatClient(configuration: cfg, browser: FakeBrowser { $0 }, store: store, transport: Failing(),
+                                      now: { fixedNow })
+        do { _ = try await failing.userInfo(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .network("offline"))
+        }
+        XCTAssertNotNil(try store.load())
+    }
+
+    func testNotSignedIn() async throws {
+        let t = FakeTransport { _, _ in (500, Data()) }
+        do { _ = try await client(t, InMemoryTokenStore()).userInfo(); XCTFail("expected failure") } catch {
+            XCTAssertEqual(error as? OhAuthCatError, .notSignedIn)
+        }
+        XCTAssertEqual(t.count, 0)
+    }
+}
+
 final class TokenEndpointTests: XCTestCase {
     func testErrorParsing() {
         XCTAssertEqual(TokenClient.error(status: 400, body: Data(#"{"error":"refresh_token_reused"}"#.utf8)),
@@ -395,6 +516,8 @@ final class TokenEndpointTests: XCTestCase {
                        .server(code: .signInBlocked, status: 403))
         XCTAssertEqual(TokenClient.error(status: 502, body: Data("x".utf8)), .server(code: .serverError, status: 502))
         XCTAssertTrue(ErrorCode.refreshTokenReused.requiresSignIn)
+        XCTAssertTrue(ErrorCode.unauthorizedClient.requiresSignIn)
+        XCTAssertFalse(ErrorCode.invalidScope.requiresSignIn)
         XCTAssertFalse(ErrorCode.rateLimited.requiresSignIn)
     }
 

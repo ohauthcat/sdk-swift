@@ -34,6 +34,35 @@ public struct User: Equatable, Sendable {
     public let sessionID: String?
 }
 
+/// Claims from the OIDC UserInfo endpoint (OIDC Core §5.3). `sub` is
+/// always present; the others depend on the scopes granted.
+public struct UserInfo: Equatable, Sendable {
+    public let sub: String
+    public let email: String?
+    public let emailVerified: Bool?
+    public let name: String?
+    public let givenName: String?
+    public let familyName: String?
+
+    public init(sub: String, email: String? = nil, emailVerified: Bool? = nil, name: String? = nil,
+                givenName: String? = nil, familyName: String? = nil) {
+        self.sub = sub
+        self.email = email
+        self.emailVerified = emailVerified
+        self.name = name
+        self.givenName = givenName
+        self.familyName = familyName
+    }
+
+    /// Nil when `sub` is missing or empty; claims of the wrong type are dropped.
+    init?(claims c: [String: Any]) {
+        guard let sub = c["sub"] as? String, !sub.isEmpty else { return nil }
+        func str(_ k: String) -> String? { (c[k] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        self.init(sub: sub, email: str("email"), emailVerified: c["email_verified"] as? Bool, name: str("name"),
+                  givenName: str("given_name"), familyName: str("family_name"))
+    }
+}
+
 /// Decoded, validated JWT claims. The ID token comes straight from the
 /// token endpoint over TLS, so its signature is not checked on the device
 /// (OIDC Core §3.1.3.7); iss, aud, exp and nonce are.

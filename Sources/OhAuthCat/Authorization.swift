@@ -60,7 +60,7 @@ public struct AuthorizationRequest: Sendable {
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "nonce", value: nonce),
         ]
-        if case .oauth = c.mode { items.append(URLQueryItem(name: "scope", value: c.scopes.joined(separator: " "))) }
+        items.append(URLQueryItem(name: "scope", value: c.requestedScope))
         if let org = organizationID?.trimmingCharacters(in: .whitespaces), !org.isEmpty {
             items.append(URLQueryItem(name: "organization_id", value: org))
         }

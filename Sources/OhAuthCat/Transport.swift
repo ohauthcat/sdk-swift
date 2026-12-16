@@ -6,6 +6,9 @@ public protocol HTTPTransport: Sendable {
     /// Like `postForm`, with the Retry-After header. Optional: the default
     /// calls `postForm`, and its failures are never treated as pre-connection.
     func sendForm(_ url: URL, form: [String: String]) async throws -> HTTPFormResponse
+    /// Calls a protected resource with an access token (RFC 6750). Optional:
+    /// the default posts it as the form-encoded `access_token` (§2.2).
+    func sendBearer(_ url: URL, accessToken: String) async throws -> HTTPFormResponse
 }
 
 public extension HTTPTransport {
@@ -18,6 +21,10 @@ public extension HTTPTransport {
             throw e
         }
     }
+
+    func sendBearer(_ url: URL, accessToken: String) async throws -> HTTPFormResponse {
+        try await sendForm(url, form: ["access_token": accessToken])
+    }
 }
 
 /// URL errors raised before any byte of the request left the device.
@@ -26,7 +33,7 @@ let preConnectionURLErrors: Set<URLError.Code> = [
 ]
 
 /// The SDK version, kept in step with the other SDKs.
-public let ohAuthCatSDKVersion = "0.0.4"
+public let ohAuthCatSDKVersion = "0.0.5"
 
 /// Headers sent on every token-endpoint request, so the edge can tell SDK traffic apart.
 let formRequestHeaders: [String: String] = [
@@ -55,6 +62,28 @@ public struct URLSessionTransport: HTTPTransport {
             req.setValue(value, forHTTPHeaderField: name)
         }
         req.httpBody = formEncode(form).data(using: .utf8)
+        req.timeoutInterval = 30
+        do {
+            let (data, resp) = try await session.data(for: req)
+            let http = resp as? HTTPURLResponse
+            return HTTPFormResponse(status: http?.statusCode ?? 0, body: data,
+                                    retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+        } catch let e as URLError {
+            throw TransportFailure(preConnection: preConnectionURLErrors.contains(e.code), message: e.localizedDescription)
+        } catch {
+            throw TransportFailure(preConnection: false, message: error.localizedDescription)
+        }
+    }
+}
+
+extension URLSessionTransport {
+    /// GET with the `Authorization: Bearer` header (RFC 6750 §2.1).
+    public func sendBearer(_ url: URL, accessToken: String) async throws -> HTTPFormResponse {
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("Bearer " + accessToken, forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(formRequestHeaders["User-Agent"], forHTTPHeaderField: "User-Agent")
         req.timeoutInterval = 30
         do {
             let (data, resp) = try await session.data(for: req)
@@ -132,6 +161,23 @@ struct TokenClient: Sendable {
         let id = (obj["id_token"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         return TokenSet(accessToken: access, refreshToken: refresh ?? previousRefresh, idToken: id,
                         expiresAt: now().timeIntervalSince1970 + expiresIn)
+    }
+
+    /// OIDC UserInfo with the access token. Reading is safe to repeat.
+    /// Any 401 is `invalid_token` (a 401 without credentials has no body).
+    func userInfo(accessToken: String) async throws -> UserInfo {
+        guard let url = configuration.userInfoEndpoint else {
+            throw OhAuthCatError.invalidConfiguration("this issuer has no userinfo endpoint")
+        }
+        let r = try await retrier.send(.idempotent, now: now, errorCode: { _ in nil }) {
+            try await transport.sendBearer(url, accessToken: accessToken)
+        }
+        if r.status == 401 { throw OhAuthCatError.server(code: .invalidToken, status: 401) }
+        guard (200..<300).contains(r.status) else { throw Self.error(status: r.status, body: r.body) }
+        guard let obj = try? JSONSerialization.jsonObject(with: r.body) as? [String: Any],
+              let info = UserInfo(claims: obj)
+        else { throw OhAuthCatError.invalidResponse }
+        return info
     }
 
     static func error(status: Int, body: Data) -> OhAuthCatError {

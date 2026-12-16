@@ -6,16 +6,16 @@ End-user sign-in through the OhAuthCat hosted login, as a Swift package (iOS 15+
 
 ```swift
 // Swift Package Manager
-.package(url: "https://github.com/ohauthcat/sdk-swift.git", exact: "0.0.4")
+.package(url: "https://github.com/ohauthcat/sdk-swift.git", exact: "0.0.5")
 ```
 
 CocoaPods (trunk is read-only from 2 December 2026; 0.0.3 is the last trunk version, later versions only through the tag):
 
 ```ruby
-pod "OhAuthCat", :git => "https://github.com/ohauthcat/sdk-swift.git", :tag => "0.0.4"
+pod "OhAuthCat", :git => "https://github.com/ohauthcat/sdk-swift.git", :tag => "0.0.5"
 ```
 
-The package is served from the public release repository `github.com/ohauthcat/sdk-swift` (Swift Package Manager and CocoaPods resolve its `0.0.4` tag). In Xcode: File > Add Package Dependencies, enter `https://github.com/ohauthcat/sdk-swift.git`, and choose "Exact Version" 0.0.4.
+The package is served from the public release repository `github.com/ohauthcat/sdk-swift` (Swift Package Manager and CocoaPods resolve its `0.0.5` tag). In Xcode: File > Add Package Dependencies, enter `https://github.com/ohauthcat/sdk-swift.git`, and choose "Exact Version" 0.0.5.
 
 Documentation: https://docs.ohauthcat.com. Licensed under the OhAuthCat SDK Licence (see `LICENSE`); third-party notices are in `THIRD_PARTY_LICENSES`.
 
@@ -38,7 +38,17 @@ let user = try await client.signIn()
 let token = try await client.accessToken()
 ```
 
-Use `mode: .oauth(environmentID:)` to sign in against the environment's OAuth/OIDC provider (adds scopes, revocation). Register the redirect URI on the environment first.
+Use `mode: .oauth(environmentID:)` to sign in against the environment's OAuth/OIDC provider (adds revocation). Register the redirect URI on the environment first.
+
+## Scopes and UserInfo
+
+Every authorize request carries `scope=openid profile email` (OIDC Core §3.1.2.1 requires `openid`). Pass `scopes:` to `Configuration` to ask for fewer or more claims (`openid`, `profile`, `email`, `offline_access`); `openid` is always added. Refresh tokens are issued either way.
+
+```swift
+let info = try await client.userInfo()   // UserInfo(sub:email:emailVerified:name:givenName:familyName:)
+```
+
+`userInfo()` calls the issuer's UserInfo endpoint (`/user_management/userinfo` for hosted login) with a fresh access token, refreshing first when needed. It throws `.userInfoSubjectMismatch` when the response's `sub` is not the ID token's (OIDC Core §5.3.2), and `.server(code: .invalidToken, status: 401)` after clearing the local session when the server says the session has ended.
 
 ## Notes
 

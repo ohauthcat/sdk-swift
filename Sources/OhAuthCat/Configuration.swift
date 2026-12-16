@@ -17,6 +17,7 @@ public struct Configuration: Equatable, Sendable {
     public let clientID: String
     public let redirectURI: URL
     public let mode: IssuerMode
+    /// Scopes for the authorize request; `openid` is always added (see `requestedScope`).
     public let scopes: [String]
     /// Retries after the first attempt for calls safe to repeat (revocation,
     /// and code exchange or refresh only when no connection was made). 0 turns retries off.
@@ -97,8 +98,23 @@ public struct Configuration: Equatable, Sendable {
         }
     }
 
+    /// OIDC UserInfo (OIDC Core §5.3): the hosted login's
+    /// `/user_management/userinfo`, or the OAuth issuer's `/userinfo`.
     public var userInfoEndpoint: URL? {
-        if case .oauth = mode { return URL(string: issuer + "/userinfo")! }
-        return nil
+        switch mode {
+        case .userManagement: return URL(string: origin + "/user_management/userinfo")!
+        case .oauth: return URL(string: issuer + "/userinfo")!
+        }
+    }
+
+    /// The `scope` sent on the authorize request: `scopes`, with `openid`
+    /// first when it is missing (OIDC Core §3.1.2.1 requires it), each once.
+    public var requestedScope: String {
+        var out = ["openid"]
+        for s in scopes {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty && !out.contains(t) { out.append(t) }
+        }
+        return out.joined(separator: " ")
     }
 }

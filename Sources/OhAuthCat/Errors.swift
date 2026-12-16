@@ -30,6 +30,8 @@ public enum OhAuthCatError: Error, Equatable, Sendable {
     case invalidResponse
     /// The secure token store failed.
     case storage(String)
+    /// The UserInfo response named a `sub` other than the ID token's (OIDC Core §5.3.2).
+    case userInfoSubjectMismatch
     /// Passkeys are not available (no backend configured, or the platform refused).
     case passkeyUnavailable(String)
 }
@@ -50,6 +52,8 @@ public struct ErrorCode: RawRepresentable, Hashable, Sendable, CustomStringConve
     public static let accessDenied = ErrorCode(rawValue: "access_denied")
     public static let serverError = ErrorCode(rawValue: "server_error")
     public static let temporarilyUnavailable = ErrorCode(rawValue: "temporarily_unavailable")
+    /// RFC 6750 §3.1: the access token is expired, revoked or otherwise invalid.
+    public static let invalidToken = ErrorCode(rawValue: "invalid_token")
     public static let loginRequired = ErrorCode(rawValue: "login_required")
     public static let consentRequired = ErrorCode(rawValue: "consent_required")
 
@@ -68,7 +72,10 @@ public struct ErrorCode: RawRepresentable, Hashable, Sendable, CustomStringConve
     public static let rateLimited = ErrorCode(rawValue: "rate_limited")
 
     /// True when the session is gone and the user must sign in again.
+    /// `unauthorized_client` comes from a refresh on the OAuth issuer when the
+    /// client is no longer registered for the refresh grant; retrying cannot help.
+    /// `invalid_token` comes from UserInfo when the session behind the access token has ended.
     public var requiresSignIn: Bool {
-        [.invalidGrant, .refreshTokenReused, .userBlocked, .loginRequired].contains(self)
+        [.invalidGrant, .unauthorizedClient, .invalidToken, .refreshTokenReused, .userBlocked, .loginRequired].contains(self)
     }
 }
