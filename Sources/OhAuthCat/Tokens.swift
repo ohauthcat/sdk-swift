@@ -21,6 +21,13 @@ public struct TokenSet: Codable, Equatable, Sendable {
     }
 }
 
+/// The text of a token set never holds a token, so that a log doesn't either.
+extension TokenSet: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "TokenSet(expiresAt: \(expiresAt))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["expiresAt": expiresAt]) }
+}
+
 /// The signed-in user, read from the ID token claims.
 public struct User: Equatable, Sendable {
     public let id: String

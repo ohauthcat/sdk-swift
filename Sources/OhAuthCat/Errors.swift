@@ -4,7 +4,8 @@ import Foundation
 ///
 /// Server errors carry the stable code from the OhAuthCat error catalogue
 /// (or the RFC 6749 OAuth error code the token endpoint answers with), so
-/// apps can branch on `code` without parsing messages.
+/// apps can branch on `code` without parsing messages. A later version can
+/// add a case, so a `switch` over it needs a `default` branch.
 public enum OhAuthCatError: Error, Equatable, Sendable {
     /// The configuration is invalid (for example a non-https issuer).
     case invalidConfiguration(String)
@@ -20,11 +21,15 @@ public enum OhAuthCatError: Error, Equatable, Sendable {
     case missingCode
     /// The ID token failed validation (issuer, audience, expiry or nonce).
     case invalidIDToken(String)
+    /// The sign-in asked for an organization and the ID token is for another one, or for none.
+    case organizationMismatch
+    /// Another sign-in is still open.
+    case signInInProgress
     /// No signed-in session is stored.
     case notSignedIn
     /// The server answered with an error code.
     case server(code: ErrorCode, status: Int)
-    /// The network request failed.
+    /// The network failed or the request timed out.
     case network(String)
     /// The server answered with a body this SDK could not read.
     case invalidResponse

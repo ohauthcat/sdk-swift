@@ -28,7 +28,7 @@ public final class SystemWebAuthenticator: NSObject, WebAuthenticator, ASWebAuth
     }
 
     private func start(url: URL, callbackScheme: String?) async throws -> URL {
-        guard session == nil else { throw OhAuthCatError.invalidConfiguration("a sign-in is already in progress") }
+        guard session == nil else { throw OhAuthCatError.signInInProgress }
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<URL, Error>) in
             let s = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callback, error in
                 Task { @MainActor in self?.session = nil }

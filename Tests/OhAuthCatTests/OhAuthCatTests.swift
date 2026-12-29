@@ -241,9 +241,15 @@ final class ClientTests: XCTestCase {
         let store = InMemoryTokenStore()
         let t = FakeTransport { _, _ in (500, Data()) }
         let client = try makeClient(store: store, transport: t, org: "org_other")
-        do { try await client.switchOrganization("org_1"); XCTFail("expected failure") } catch {
-            XCTAssertEqual(error as? OhAuthCatError, .invalidIDToken("org_id"))
+        let noOrganization = try makeClient(store: store, transport: t)
+        for refused in [client, noOrganization] {
+            do { try await refused.switchOrganization("org_1"); XCTFail("expected failure") } catch {
+                XCTAssertEqual(error as? OhAuthCatError, .organizationMismatch)
+            }
         }
+        XCTAssertNil(try store.load())
+        let user = try await makeClient(store: store, transport: t, org: "org_1").switchOrganization("org_1")
+        XCTAssertEqual(user.id, "user_1")
         do { try await client.switchOrganization(" "); XCTFail("expected failure") } catch {
             XCTAssertEqual(error as? OhAuthCatError, .invalidConfiguration("organizationID is required"))
         }
@@ -535,6 +541,93 @@ final class TokenEndpointTests: XCTestCase {
     }
 }
 
+final class NewerServerTests: XCTestCase {
+    private let added: [String: Any] = ["zz_new": ["nested": [["zz_new": true]]]]
+
+    private func json(_ parts: [String: Any]...) -> Data {
+        let whole = parts.reduce(into: [String: Any]()) { $0.merge($1) { _, new in new } }
+        return (try? JSONSerialization.data(withJSONObject: whole)) ?? Data()
+    }
+
+    /// A client whose next sign-in gets this answer.
+    private func client(claims: [String: Any] = [:], body: [String: Any] = [:],
+                        store: InMemoryTokenStore = InMemoryTokenStore(),
+                        transport: FakeTransport = FakeTransport { _, _ in (500, Data()) }) throws -> OhAuthCatClient {
+        let added = self.added
+        let browser = FakeBrowser { url in
+            let base: [String: Any] = ["iss": "https://login.example.com", "aud": "pk_test_1", "sub": "user_1",
+                                       "exp": 1_800_000_600, "nonce": query(url, "nonce") ?? ""]
+            let id = jwt(base.merging(added) { $1 }.merging(claims) { $1 })
+            let answer: [String: Any] = ["access_token": "at1", "token_type": "Bearer", "expires_in": 600,
+                                         "refresh_token": "rt1", "id_token": id]
+            let data = try JSONSerialization.data(withJSONObject: answer.merging(added) { $1 }.merging(body) { $1 })
+            transport.handler = { _, _ in (200, data) }
+            return URL(string: "com.example.app:/oauth/callback?code=c1&zz_new=1&state=\(query(url, "state") ?? "")")!
+        }
+        return OhAuthCatClient(configuration: try config(), browser: browser, store: store, transport: transport,
+                               now: { fixedNow })
+    }
+
+    func testSignsInAndKeepsUnknownRoles() async throws {
+        let c = try client(claims: ["role": "zz_new_role", "roles": ["admin", "zz_new_role"], "permissions": ["zz:new"]])
+        let user = try await c.signIn()
+        XCTAssertEqual(user.id, "user_1")
+        XCTAssertEqual(user.role, "zz_new_role")
+        XCTAssertEqual(user.roles, ["admin", "zz_new_role"])
+        XCTAssertEqual(user.permissions, ["zz:new"])
+    }
+
+    func testReadsUserInfoWithUnknownClaims() async throws {
+        let t = FakeTransport { _, _ in (500, Data()) }
+        let c = try client(transport: t)
+        _ = try await c.signIn()
+        let info = json(["sub": "user_1"], added)
+        t.handler = { _, _ in (200, info) }
+        let got = try await c.userInfo()
+        XCTAssertEqual(got.sub, "user_1")
+    }
+
+    func testStillRefusesIncompleteTokensAndWrongClaims() async throws {
+        let bodies: [[String: Any]] = [["access_token": NSNull()], ["access_token": 7], ["token_type": "zz_new"],
+                                       ["token_type": NSNull()]]
+        for body in bodies {
+            do { _ = try await client(body: body).signIn(); XCTFail("accepted \(body)") } catch {
+                XCTAssertEqual(error as? OhAuthCatError, .invalidResponse)
+            }
+        }
+        let claims: [(String, Any)] = [("iss", "https://other.example.com"), ("aud", "pk_other"), ("exp", 1_700_000_000),
+                                       ("exp", NSNull()), ("nonce", "other"), ("sub", NSNull())]
+        for (name, value) in claims {
+            do { _ = try await client(claims: [name: value]).signIn(); XCTFail("accepted \(name)") } catch {
+                XCTAssertEqual(error as? OhAuthCatError, .invalidIDToken(name))
+            }
+        }
+    }
+
+    func testKeepsUnknownErrorCodeAndSession() async throws {
+        for body in [json(["error": "zz_new_code"], added),
+                     json(["error": ["code": "zz_new_code", "type": "zz_new_type", "zz_new": [1]]], added)] {
+            let store = InMemoryTokenStore()
+            let t = FakeTransport { _, _ in (500, Data()) }
+            let c = try client(store: store, transport: t)
+            _ = try await c.signIn()
+            t.handler = { _, _ in (400, body) }
+            do { _ = try await c.refresh(); XCTFail("expected failure") } catch {
+                XCTAssertEqual(error as? OhAuthCatError, .server(code: ErrorCode(rawValue: "zz_new_code"), status: 400))
+            }
+            XCTAssertFalse(ErrorCode(rawValue: "zz_new_code").requiresSignIn)
+            XCTAssertNotNil(try store.load())
+        }
+    }
+
+    func testReadsPasskeyOptionsWithUnknownFields() throws {
+        let options = json(["public_key": ["challenge": "AQID", "rpId": "x.com", "userVerification": "zz_new",
+                                           "zz_new": ["nested": [1]]]], added)
+        XCTAssertEqual(try PasskeyRequestOptions(json: options).relyingPartyID, "x.com")
+        XCTAssertThrowsError(try PasskeyRequestOptions(json: json(added)))
+    }
+}
+
 final class PasskeyTests: XCTestCase {
     struct Backend: PasskeyBackend {
         let reg: Data, asrt: Data
@@ -621,7 +714,7 @@ final class NativeBridgeTests: XCTestCase {
         XCTAssertEqual(got, "https://login.example.com/a#back")
         for (u, r) in [("http://evil.com/a", "app:/cb"), ("javascript:alert(1)", "app:/cb"), ("https://x.com/a", "")] {
             do { _ = try await b.openAuthSession(url: u, redirectURI: r); XCTFail(u) } catch {
-                XCTAssertEqual(NativeBridge.code(of: error), "invalid_configuration")
+                XCTAssertEqual(NativeBridge.code(of: error), "configuration_invalid")
             }
         }
         let c = bridge(browser: { _ in throw OhAuthCatError.cancelled })
@@ -639,8 +732,27 @@ final class NativeBridgeTests: XCTestCase {
         let a = try await b.passkeyAssert(#"{"challenge":"AQID","rpId":"x.com"}"#)
         XCTAssertEqual(a, "a-x.com")
         do { _ = try await b.passkeyRegister(#"{"challenge":"AQID"}"#); XCTFail() } catch {
-            XCTAssertEqual(NativeBridge.code(of: error), "invalid_response")
+            XCTAssertEqual(NativeBridge.code(of: error), "response_invalid")
         }
+        XCTAssertEqual(NativeBridge.code(of: OhAuthCatError.network("x")), "transport_error")
+        XCTAssertEqual(NativeBridge.code(of: OhAuthCatError.signInInProgress), "sign_in_in_progress")
         XCTAssertEqual(NativeBridge.code(of: NSError(domain: "x", code: 1)), "native_error")
+    }
+
+    func testTextNeverHoldsASecret() {
+        let hidden = "hidden-value"
+        let values: [Any] = [
+            TokenSet(accessToken: hidden, refreshToken: hidden, idToken: hidden, expiresAt: 1),
+            HTTPFormResponse(status: 200, body: Data(hidden.utf8)),
+            PKCE(verifier: hidden),
+        ]
+        for value in values + [values] {
+            var dumped = ""
+            dump(value, to: &dumped)
+            for text in ["\(value)", String(reflecting: value), dumped] {
+                XCTAssertFalse(text.contains(hidden), text)
+                XCTAssertFalse(text.contains("12 bytes"), text)
+            }
+        }
     }
 }

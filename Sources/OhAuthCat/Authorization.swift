@@ -40,6 +40,13 @@ public struct PKCE: Sendable {
     }
 }
 
+/// The text of a PKCE pair never holds the verifier, so that a log doesn't either.
+extension PKCE: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "PKCE(challenge: \(challenge))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["challenge": challenge]) }
+}
+
 /// One in-flight authorization: the URL to open plus the secrets that
 /// bind the callback to it. Never persisted.
 public struct AuthorizationRequest: Sendable {

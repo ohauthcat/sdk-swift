@@ -28,7 +28,7 @@ public actor OhAuthCatClient {
     /// Pass `organizationID` to sign in to (or switch to) one organization.
     @discardableResult
     public func signIn(organizationID: String? = nil, prompt: String? = nil) async throws -> User {
-        guard !signInInProgress else { throw OhAuthCatError.invalidConfiguration("a sign-in is already in progress") }
+        guard !signInInProgress else { throw OhAuthCatError.signInInProgress }
         signInInProgress = true
         defer { signInInProgress = false }
         let req = AuthorizationRequest(configuration: configuration, organizationID: organizationID, prompt: prompt)
@@ -38,8 +38,10 @@ public actor OhAuthCatClient {
         guard let id = set.idToken else { throw OhAuthCatError.invalidIDToken("missing") }
         let claims = try JWTClaims(jwt: id)
         try claims.validateIDToken(issuer: configuration.issuer, clientID: configuration.clientID, nonce: req.nonce, now: now())
-        if let org = organizationID, let got = claims.string("org_id"), got != org {
-            throw OhAuthCatError.invalidIDToken("org_id")
+        // A sign-in asked for one organization must come back from that
+        // organization: a missing org_id is refused like a different one.
+        if let org = organizationID, claims.string("org_id") != org {
+            throw OhAuthCatError.organizationMismatch
         }
         refreshTask?.cancel()
         refreshTask = nil

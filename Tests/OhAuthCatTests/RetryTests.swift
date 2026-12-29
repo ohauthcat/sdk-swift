@@ -53,7 +53,7 @@ final class RetryTests: XCTestCase {
         for s in [400, 401, 403, 404, 409, 422, 501] { XCTAssertFalse(isRetryableStatus(s, safe: true, errorCode: nil)) }
         XCTAssertTrue(isRetryableStatus(500, safe: true, errorCode: nil))
         XCTAssertFalse(isRetryableStatus(500, safe: false, errorCode: nil))
-        XCTAssertTrue(isRetryableStatus(409, safe: false, errorCode: "idempotency_in_progress"))
+        XCTAssertTrue(isRetryableStatus(409, safe: false, errorCode: "idempotency_key_in_progress"))
     }
 
     func testRetryAfterParsing() {

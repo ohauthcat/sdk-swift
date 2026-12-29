@@ -33,7 +33,7 @@ let preConnectionURLErrors: Set<URLError.Code> = [
 ]
 
 /// The SDK version, kept in step with the other SDKs.
-public let ohAuthCatSDKVersion = "0.0.5"
+public let ohAuthCatSDKVersion = "1.0.0"
 
 /// Headers sent on every token-endpoint request, so the edge can tell SDK traffic apart.
 let formRequestHeaders: [String: String] = [

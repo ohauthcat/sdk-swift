@@ -14,6 +14,13 @@ public struct HTTPFormResponse: Sendable, Equatable {
     }
 }
 
+/// The body of a token answer holds the tokens: its text never does.
+extension HTTPFormResponse: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public var description: String { "HTTPFormResponse(status: \(status))" }
+    public var debugDescription: String { description }
+    public var customMirror: Mirror { Mirror(self, children: ["status": status]) }
+}
+
 /// A failed request. `preConnection` is true only when the request cannot
 /// have reached the server (DNS failure, refused connection, offline).
 struct TransportFailure: Error, Equatable {
@@ -54,7 +61,7 @@ let retryableStatuses: Set<Int> = [408, 429, 502, 503, 504, 520, 522, 524]
 func isRetryableStatus(_ status: Int, safe: Bool, errorCode: String?) -> Bool {
     if retryableStatuses.contains(status) { return true }
     if status == 500 { return safe }
-    if status == 409 { return errorCode == "idempotency_in_progress" }
+    if status == 409 { return errorCode == "idempotency_key_in_progress" }
     return false
 }
 

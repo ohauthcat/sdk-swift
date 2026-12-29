@@ -6,16 +6,16 @@ End-user sign-in through the OhAuthCat hosted login, as a Swift package (iOS 15+
 
 ```swift
 // Swift Package Manager
-.package(url: "https://github.com/ohauthcat/sdk-swift.git", exact: "0.0.5")
+.package(url: "https://github.com/ohauthcat/sdk-swift.git", exact: "1.0.0")
 ```
 
 CocoaPods (trunk is read-only from 2 December 2026; 0.0.3 is the last trunk version, later versions only through the tag):
 
 ```ruby
-pod "OhAuthCat", :git => "https://github.com/ohauthcat/sdk-swift.git", :tag => "0.0.5"
+pod "OhAuthCat", :git => "https://github.com/ohauthcat/sdk-swift.git", :tag => "1.0.0"
 ```
 
-The package is served from the public release repository `github.com/ohauthcat/sdk-swift` (Swift Package Manager and CocoaPods resolve its `0.0.5` tag). In Xcode: File > Add Package Dependencies, enter `https://github.com/ohauthcat/sdk-swift.git`, and choose "Exact Version" 0.0.5.
+The package is served from the public release repository `github.com/ohauthcat/sdk-swift` (Swift Package Manager and CocoaPods resolve its `1.0.0` tag). In Xcode: File > Add Package Dependencies, enter `https://github.com/ohauthcat/sdk-swift.git`, and choose "Exact Version" 1.0.0.
 
 Documentation: https://docs.ohauthcat.com. Licensed under the OhAuthCat SDK Licence (see `LICENSE`); third-party notices are in `THIRD_PARTY_LICENSES`.
 
@@ -72,4 +72,11 @@ The secret key never ships in the app. `PasskeyBackend` calls **your own backend
 - Once the environment activates a custom sign-in host (`PUT /v1/environment/signin_host`; read the current one and its `rp_id` with `GET /v1/environment/signin_host`), new passkeys use that host (or its registrable domain, with `rp_id_scope: registrable_domain`) as their RP ID. Add that host to the app's associated domains (`webcredentials:<host>`) and serve `/.well-known/assetlinks.json` for it before switching, or new passkeys fail on device. Passkeys created earlier keep working only under `signin.<domain>`, so keep that association too.
 - Forward the options as the API returns them; the SDK accepts the `public_key` wrapper, a `publicKey` wrapper or the bare options.
 - `authenticate` returns the end user it signed in, not tokens. Your backend creates its own session for that user and returns it as the `TokenSet` from `finishAssertion`.
+
+## Versions
+
+From 1.0.0 on, a change that breaks your code comes only in a new major version. The API can add
+fields, values and error codes at any time. That is not a breaking change, and this version keeps
+them: have a default case for a value that you don't know. A `switch` over `OhAuthCatError` needs a
+`default` branch too, because a new version can add a case.
 

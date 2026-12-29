@@ -37,7 +37,8 @@ public final class InMemoryKeyedStore: KeyedSecretStore, @unchecked Sendable {
 
 /// The platform half of the React Native SDK, free of React Native types so
 /// `swift test` covers it; the RN `OhAuthCatModule` delegates to it. Every
-/// input from JavaScript is validated here.
+/// input from JavaScript is validated here. Apps don't use it: it can change
+/// in any release.
 public struct NativeBridge: Sendable {
     public static let maxRandom = 1024
     public static let maxValue = 64 * 1024
@@ -107,11 +108,12 @@ public struct NativeBridge: Sendable {
     public static func code(of error: Error) -> String {
         switch error as? OhAuthCatError {
         case .cancelled?: return "cancelled"
-        case .invalidConfiguration?: return "invalid_configuration"
+        case .invalidConfiguration?: return "configuration_invalid"
+        case .signInInProgress?: return "sign_in_in_progress"
         case .storage?: return "storage"
         case .passkeyUnavailable?: return "passkey_unavailable"
-        case .network?: return "network"
-        case .invalidResponse?: return "invalid_response"
+        case .network?: return "transport_error"
+        case .invalidResponse?: return "response_invalid"
         default: return "native_error"
         }
     }
