@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 (2026-12-31)
+
+- No changes to the code. The version moves together with the other OhAuthCat packages, some of which fix bugs.
+
 ## 1.0.0 (2026-12-28)
 
 - The code of a wrong or missing setting is `configuration_invalid`, and of an answer that can't be read `response_invalid`, as in every OhAuthCat SDK. They were `invalid_configuration` and `invalid_response`. The names of the error cases don't change.

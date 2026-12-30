@@ -10,5 +10,7 @@ let package = Package(
     targets: [
         .target(name: "OhAuthCat", path: "Sources/OhAuthCat"),
         .testTarget(name: "OhAuthCatTests", dependencies: ["OhAuthCat"], path: "Tests/OhAuthCatTests"),
+        // Skipped unless OHAUTHCAT_LAB names a running test lab.
+        .testTarget(name: "OhAuthCatLiveTests", dependencies: ["OhAuthCat"], path: "Tests/OhAuthCatLiveTests"),
     ]
 )

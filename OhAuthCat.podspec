@@ -1,6 +1,6 @@
 Pod::Spec.new do |s|
   s.name         = "OhAuthCat"
-  s.version      = "1.0.0"
+  s.version      = "1.0.1"
   s.summary      = "OhAuthCat end-user sign-in for iOS and macOS."
   s.homepage     = "https://ohauthcat.com"
   s.documentation_url = "https://docs.ohauthcat.com"
