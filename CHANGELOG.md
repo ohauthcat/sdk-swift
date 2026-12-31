@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 (2026-12-31)
+
+- No changes to the code. The version moves together with the other OhAuthCat packages, some of which fix a security issue.
+
 ## 1.0.1 (2026-12-31)
 
 - No changes to the code. The version moves together with the other OhAuthCat packages, some of which fix bugs.
